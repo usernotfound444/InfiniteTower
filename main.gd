@@ -56,8 +56,10 @@ var run_flawless: int = 0
 var biome_damage: bool = false
 var current_biome: int = 0
 var qa_mode: bool = false
+var quitting: bool = false
 func _ready() -> void:
 	process_mode = Node.PROCESS_MODE_ALWAYS
+	get_tree().auto_accept_quit = false
 	if OS.get_environment("INFINITE_TOWER_TEST") == "1": profile_path = "user://tower_test_profile.json"
 	qa_mode = OS.get_cmdline_user_args().has("--qa-capture")
 	if not qa_mode: load_profile()
@@ -319,8 +321,8 @@ func ensure_chunks(current: int) -> void:
 			h.archetype = [[0,6],[4,5,11],[3,6,9],[1,7,11],[2,8,10],[4,8,11]][biome][index%3 if biome!=0 else index%2]
 			h.biome = biome
 			h.phase = rng.randf_range(0,3)
-			node.add_child(h)
 			h.position = Vector2(route[2]) + Vector2(ledge_width/2-10,0)
+			node.add_child(h)
 			items.append({"pos":h.position,"type":"hazard","used":false,"node":h})
 		if index > 12:
 			var e := TowerEncounter.new()
@@ -328,8 +330,8 @@ func ensure_chunks(current: int) -> void:
 			e.archetype = int(index/2)%8
 			e.biome = biome
 			e.phase = rng.randf_range(0,3)
+			e.position = Vector2(route[3]) + Vector2(0,-8)
 			node.add_child(e)
-			e.position = Vector2(route[3]) + Vector2(-ledge_width/2+10,-8)
 			items.append({"pos":e.position,"type":"enemy","used":false,"node":e})
 		if index > 0 and index%8 == 0:
 			var g := TowerEncounter.new()
@@ -337,8 +339,8 @@ func ensure_chunks(current: int) -> void:
 			g.archetype = int(index/8-1)%3
 			g.biome = biome
 			g.phase = rng.randf_range(0,3)
-			node.add_child(g)
 			g.position = Vector2(route[1]) + Vector2(28,-14)
+			node.add_child(g)
 			items.append({"pos":g.position,"type":"guardian","used":false,"node":g})
 		if index%3 == 1:
 			items.append({"pos":Vector2(route[0])+Vector2(-25,-10),"type":"inscription","used":false})
@@ -383,10 +385,21 @@ func _physics_process(dt: float) -> void:
 			if item.type in ["enemy","guardian","hazard"]:
 				var entity: TowerEncounter = item.node
 				pos = c.node.position + entity.position
+				if item.type == "guardian" and not entity.announced and player.position.distance_to(pos)<120:
+					entity.announced = true
+					notify(["Iron Sentinel","Frost Watcher","Celestial Warden"][entity.archetype])
+					play_sound("guardian")
 				if entity.warning and not entity.warned and player.position.distance_to(pos)<80:
 					entity.warned = true
 					play_sound("warning")
 				if not entity.warning: entity.warned = false
+				if entity.projectile_active:
+					var projectile: Vector2 = c.node.position + entity.projectile_pos
+					if player.position.distance_to(projectile)<10: hurt(projectile)
+				if item.type == "hazard" and entity.archetype == 11:
+					if entity.active and player.position.distance_to(pos)<24:
+						player.velocity.x += 110*dt
+					continue
 				if item.type == "guardian" and player.position.y < pos.y-32:
 					item.used = true
 					entity.defeated = true
@@ -424,9 +437,6 @@ func _physics_process(dt: float) -> void:
 	for i in range(bursts.size()-1,-1,-1):
 		bursts[i].life -= dt
 		if bursts[i].life <= 0: bursts.remove_at(i)
-	if message_time > 0:
-		message_time -= dt
-		if message_time <= 0: message.text = ""
 func hurt(pos: Vector2) -> void:
 	if player.invulnerable > 0: return
 	if shield > 0:
@@ -481,6 +491,9 @@ func die(reason: String) -> void:
 	await get_tree().create_timer(0.45).timeout
 	if state == "dead": show_death(reason)
 func _process(dt: float) -> void:
+	if message_time > 0:
+		message_time -= dt
+		if message_time <= 0: message.text = ""
 	if state == "playing" and is_instance_valid(player):
 		var target := Vector2(320,player.position.y-83)
 		camera.position = camera.position.lerp(target,1-exp(-7*dt))
@@ -494,7 +507,7 @@ func _process(dt: float) -> void:
 		hud_art.mist_near = mode != 2 and mist-player.position.y < 120
 		hud_art.show_message = message_time > 0
 		hud_art.queue_redraw()
-		hud.text = "ALT %dm   BEST %dm    SCORE %d\nHP %s   COINS %d   DASH %s   Q %s\n%s%s" % [int(peak/10),int(save_data.get("best_modes",{}).get(str(mode),0)),score(),"♥".repeat(hp),coins,"READY" if player.dash_ready else "—",ability if ability!="" else "—",BIOMES[biome],"   MIST NEAR" if mode != 2 and mist-player.position.y < 90 else ""]
+		hud.text = "ALT %dm   BEST %dm    SCORE %d\nHP %s   COINS %d   DASH %s   %s %s\n%s%s" % [int(peak/10),int(save_data.get("best_modes",{}).get(str(mode),0)),score(),"♥".repeat(hp),coins,"READY" if player.dash_ready else "—","Y" if last_input_pad else "Q",ability if ability!="" else "—",BIOMES[biome],"   MIST NEAR" if mode != 2 and mist-player.position.y < 90 else ""]
 		if tutorial and tutorial_step == 0 and absf(player.velocity.x)>20:
 			tutorial_step = 1
 			notify("Hold Space for a higher jump.")
@@ -543,11 +556,35 @@ func load_profile() -> void:
 	var path: String = profile_path
 	for candidate in [path,path+".bak"]:
 		if FileAccess.file_exists(candidate):
-			var parsed: Variant = JSON.parse_string(FileAccess.get_file_as_string(candidate))
+			var parser := JSON.new()
+			if parser.parse(FileAccess.get_file_as_string(candidate)) != OK: continue
+			var parsed: Variant = parser.data
 			if parsed is Dictionary and int(parsed.get("version",0)) == 1:
 				save_data = parsed
 				break
-	settings.merge(save_data.get("settings",{}),true)
+	var stored_settings: Variant = save_data.get("settings",{})
+	if stored_settings is Dictionary:
+		for key: String in settings:
+			if not stored_settings.has(key): continue
+			var value: Variant = stored_settings[key]
+			if typeof(settings[key]) == TYPE_BOOL and value is bool: settings[key] = value
+			elif typeof(settings[key]) != TYPE_BOOL and (value is float or value is int):
+				settings[key] = clampf(float(value),0,2)
+	settings.quality = clampi(int(settings.quality),0,2)
+	settings.ui_scale = clampf(float(settings.ui_scale),0.9,1.1)
+	settings.deadzone = clampf(float(settings.deadzone),0.05,0.6)
+	settings.sensitivity = clampf(float(settings.sensitivity),0.5,1.5)
+	for key in ["master","music","sfx","ambience"]: settings[key] = clampf(float(settings[key]),0,1)
+	var valid_records: Array = []
+	var stored_records: Variant = save_data.get("records",[])
+	if stored_records is Array:
+		for record: Variant in stored_records:
+			if record is Dictionary and record.has("mode") and record.has("score") and record.has("height"):
+				valid_records.append(record)
+	save_data.records = valid_records
+	if not save_data.get("achievements",[]) is Array: save_data.achievements = []
+	for key in ["bindings","pad_bindings"]:
+		if not save_data.get(key,{}) is Dictionary: save_data[key] = {}
 	hero = clampi(int(save_data.get("hero",0)),0,3)
 	skin = clampi(int(save_data.get("skin",0)),0,2)
 	mode = clampi(int(save_data.get("mode",0)),0,2)
@@ -657,7 +694,7 @@ func show_menu(page: String) -> void:
 			add_button(box,"Achievements",func(): show_menu("achievements"))
 			add_button(box,"Settings",func(): show_menu("settings"))
 			add_button(box,"Credits",func(): show_menu("credits"))
-			add_button(box,"Quit",func(): get_tree().quit())
+			add_button(box,"Quit",func(): quit_game())
 		"heroes":
 			add_text(box,"Choose a wanderer",17)
 			for i in range(4):
@@ -809,7 +846,7 @@ func update_audio(biome: int) -> void:
 	if DisplayServer.get_name() == "headless": return
 	if not is_instance_valid(music_player): return
 	var key := "menu" if state != "playing" else "explore"
-	if state == "playing" and int(maxf(0,peak)/240)%8 == 0 and peak>2400: key = "guardian"
+	if state == "playing" and int(maxf(0,peak)/240)%8 == 0 and peak>=1920: key = "guardian"
 	elif state == "playing" and mode != 2 and mist-player.position.y < 150: key = "pressure"
 	if key != music_key:
 		music_key = key
@@ -831,6 +868,20 @@ func mist_rate(height: float, game_mode: int) -> float:
 	var speed := minf(48,26+sqrt(maxf(0,height)/240.0)*2)
 	if int(maxf(0,height)/240)%8 == 7: speed *= 0.70
 	return speed * (1.22 if game_mode == 1 else 1.0)
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST and is_inside_tree(): quit_game()
+
+func quit_game(code: int = 0) -> void:
+	if quitting: return
+	quitting = true
+	state = "quitting"
+	for stream_player: AudioStreamPlayer in [audio,music_player,ambience_player]:
+		if is_instance_valid(stream_player):
+			stream_player.stop()
+			stream_player.stream = null
+	await get_tree().create_timer(0.35,true,false,true).timeout
+	get_tree().quit(code)
 
 func make_theme() -> Theme:
 	var theme := Theme.new()

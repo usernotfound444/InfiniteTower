@@ -95,7 +95,8 @@ func _physics_process(dt: float) -> void:
 			if platform.kind == 8: conveyor_speed = 90
 			if platform.touched < 0: platform.touched = 0
 			if platform.kind == 6: velocity.y = -motion.jump*1.25
-	if not was_floor and is_on_floor(): action.emit("land")
+	if not was_floor and is_on_floor():
+		action.emit("platform" if surface_kind in [1,2,3,4,5,9,10] else "land")
 	queue_redraw()
 func _process(dt: float) -> void:
 	if dying:

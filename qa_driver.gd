@@ -5,10 +5,11 @@ var phase: int = 0
 var timer: float = 0
 var held_jump: bool = false
 var last_jump: float = 0
+var captured: Dictionary = {}
 func _ready() -> void:
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--capture-dir="): folder = arg.trim_prefix("--capture-dir=")
-	if folder == "": get_tree().quit(2)
+	if folder == "": game.quit_game(2)
 func capture(name: String) -> void:
 	await RenderingServer.frame_post_draw
 	var image := get_viewport().get_texture().get_image()
@@ -26,6 +27,13 @@ func _physics_process(dt: float) -> void:
 		game.start_run()
 		timer = 0
 	elif phase == 1:
+		if game.state == "dead":
+			phase = 2
+			await get_tree().create_timer(0.6).timeout
+			await capture("qa-death")
+			print("QA died at ",int(game.peak/10)," m")
+			game.quit_game(1)
+			return
 		var p: TowerPlayer = game.player
 		var target: Vector2 = Vector2(320,p.position.y-48)
 		var best := -INF
@@ -46,16 +54,23 @@ func _physics_process(dt: float) -> void:
 		if held_jump and timer-last_jump > 0.28:
 			held_jump = false
 			Input.action_release("jump")
-		if game.peak > 850 or timer > 14:
+		for marker in [[850,"gameplay"],[1200,"ironworks"],[1950,"guardian"],[3350,"overgrown"]]:
+			if game.peak > marker[0] and not captured.has(marker[1]):
+				captured[marker[1]] = true
+				await capture(marker[1])
+		if timer > 90 and game.peak <= 3350:
+			print("QA timed out at ",int(game.peak/10)," m")
+			game.quit_game(1)
+			return
+		if game.peak > 3350:
 			phase = 2
 			set_action("left",false)
 			set_action("right",false)
 			Input.action_release("jump")
-			await capture("gameplay")
-			print("QA height: ",int(game.peak/10)," m; FPS: ",Engine.get_frames_per_second()," memory: ",OS.get_static_memory_usage())
+			print("QA height: ",int(game.peak/10)," m; FPS: ",Engine.get_frames_per_second())
 			game.pause_game()
 			await capture("pause")
-			get_tree().quit()
+			game.quit_game()
 func set_action(a: String, on: bool) -> void:
 	if on and not Input.is_action_pressed(a): Input.action_press(a)
 	elif not on and Input.is_action_pressed(a): Input.action_release(a)

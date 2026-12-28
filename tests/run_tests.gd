@@ -115,6 +115,38 @@ func run() -> void:
 	Input.action_release("down")
 	await frames(20)
 	check(p.position.y > -40,"one-way drop")
+	for hero in range(4):
+		p.hero = hero
+		p.motion = TowerMotion.for_character(hero)
+		p.position = Vector2(0,-12)
+		p.velocity = Vector2.ZERO
+		await frames(5)
+		Input.action_press("jump")
+		await frames(3)
+		Input.action_release("jump")
+		check(p.velocity.y < 0,"character jump "+str(hero))
+	var encounter := TowerEncounter.new()
+	encounter.category = "enemy"
+	encounter.archetype = 3
+	encounter.position = Vector2(120,-30)
+	fixture.add_child(encounter)
+	check(encounter.origin == Vector2(120,-30),"encounter origin")
+	encounter.age = 2.3
+	encounter._physics_process(0.01)
+	check(encounter.projectile_active,"enemy projectile")
+	var moving := TowerPlatform.new()
+	moving.position = Vector2(150,-40)
+	fixture.add_child(moving)
+	moving.setup(56,1,0)
+	await frames(12)
+	check(absf(moving.position.x-150)>1,"moving platform")
+	var collapsing := TowerPlatform.new()
+	collapsing.position = Vector2(200,-40)
+	fixture.add_child(collapsing)
+	collapsing.setup(56,3,0)
+	collapsing.touched = 0
+	await frames(45)
+	check(not collapsing.visible and collapsing.body.collision_layer == 0,"collapse warning")
 	check(game.score() == 0,"initial score")
 	game.coins = 2
 	game.relics = 1
@@ -129,10 +161,17 @@ func run() -> void:
 	game.save_data.coins = 50
 	game.update_achievements()
 	game.save_profile()
+	game.settings.music = 0.4
+	game.save_profile()
 	game.settings.music = 0.9
 	game.load_profile()
-	check(absf(float(game.settings.music)-0.3)<0.001,"settings round trip")
+	check(absf(float(game.settings.music)-0.4)<0.001,"settings round trip")
 	check(game.save_data.achievements.has("Collect 50 coins"),"achievement unlock")
+	var corrupt := FileAccess.open(game.profile_path,FileAccess.WRITE)
+	corrupt.store_string("{broken")
+	corrupt.close()
+	game.load_profile()
+	check(absf(float(game.settings.music)-0.3)<0.001,"backup recovery")
 	for i in range(30):
 		game.player.position.y = -2450
 		game._physics_process(1.0/60.0)
