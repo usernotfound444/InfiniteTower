@@ -1,0 +1,6 @@
+The Infinite Tower
+Copyright B D Chandan Behera
+
+No license grant for the original game source or assets has been specified.
+The developer retains rights to the original work. Godot and its bundled
+components are subject to their own licenses, included in licenses/.

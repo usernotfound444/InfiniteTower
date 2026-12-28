@@ -1,0 +1,60 @@
+name: Validate and package
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+      - name: Cache pinned tools
+        id: tools-cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            ${{ runner.temp }}/godot
+            ${{ runner.temp }}/rcedit.exe
+            ~/AppData/Roaming/Godot/export_templates/4.4.1.stable
+          key: windows-godot-4.4.1-rcedit-2.0.0
+      - name: Install pinned Godot and templates
+        if: steps.tools-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $base = 'https://github.com/godotengine/godot-builds/releases/download/4.4.1-stable'
+          Invoke-WebRequest "$base/Godot_v4.4.1-stable_win64.exe.zip" -OutFile godot.zip
+          Expand-Archive godot.zip -DestinationPath "$env:RUNNER_TEMP/godot"
+          Invoke-WebRequest "$base/Godot_v4.4.1-stable_export_templates.tpz" -OutFile templates.tpz
+          Invoke-WebRequest 'https://github.com/electron/rcedit/releases/download/v2.0.0/rcedit-x64.exe' -OutFile "$env:RUNNER_TEMP/rcedit.exe"
+          python -c "import zipfile,os; p=os.path.join(os.environ['APPDATA'],'Godot','export_templates','4.4.1.stable'); os.makedirs(p,exist_ok=True); z=zipfile.ZipFile('templates.tpz'); [open(os.path.join(p,n.split('/')[-1]),'wb').write(z.read(n)) for n in z.namelist() if n.startswith('templates/') and not n.endswith('/')]"
+      - name: Set engine path
+        shell: pwsh
+        run: |
+          "GODOT=$env:RUNNER_TEMP/godot/Godot_v4.4.1-stable_win64_console.exe" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Import and test
+        shell: pwsh
+        run: |
+          & $env:GODOT --headless --editor --path . --import --quit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $env:GODOT --headless --path . --script res://tests/run_tests.gd
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Export and package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force build | Out-Null
+          & $env:GODOT --headless --path . --export-release "Windows x64" build/InfiniteTower.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/stamp_windows.py --rcedit "$env:RUNNER_TEMP/rcedit.exe"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tools/package.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InfiniteTower-Windows-x64
+          path: dist/*
+          if-no-files-found: error

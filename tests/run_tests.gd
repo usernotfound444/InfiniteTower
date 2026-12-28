@@ -179,6 +179,13 @@ func run() -> void:
 	check(game.base_index>=300,"coordinate rebasing")
 	check(game.chunks.size()<=8,"bounded chunks")
 	check(absf(game.player.position.y)<2400,"bounded coordinates")
+	game.base_index = 100000000
+	game.next_index = 100000000
+	game.player.position.y = -20
+	game._physics_process(1.0/60.0)
+	check(game.peak >= 24000000000.0,"very high altitude")
+	check(game.chunks.size() <= 8,"high altitude chunk bound")
+	check(absf(game.player.position.y)<2400,"high altitude precision")
 	for suffix in ["",".bak",".tmp"]:
 		var path := ProjectSettings.globalize_path("user://tower_test_profile.json"+suffix)
 		if FileAccess.file_exists(path): DirAccess.remove_absolute(path)
