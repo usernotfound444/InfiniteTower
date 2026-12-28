@@ -57,7 +57,7 @@ def main():
     action=parser.add_mutually_exclusive_group(required=True)
     action.add_argument("--prepare",action="store_true",help="Create the private repository and push source")
     action.add_argument("--publish",action="store_true",help="Push source, tag and release assets")
-    parser.parse_args()
+    args=parser.parse_args()
     zipfile=ROOT/"dist"/"InfiniteTower_1.0.0_Windows_x64.zip"
     sums=ROOT/"dist"/"SHA256SUMS.txt"
     digest=hashlib.sha256(zipfile.read_bytes()).hexdigest()
@@ -81,8 +81,13 @@ def main():
         git("remote","add","origin",url)
     remote=git("ls-remote","origin",capture=True).stdout.strip()
     head=git("rev-parse","HEAD",capture=True).stdout.strip()
-    if remote and not any(line.split()[0]==head and line.endswith("refs/heads/main") for line in remote.splitlines()):
-        raise SystemExit("Existing remote history differs. Publication stopped without overwriting it.")
+    if remote:
+        main_refs=[line.split()[0] for line in remote.splitlines() if line.endswith("refs/heads/main")]
+        if not main_refs: raise SystemExit("Remote has no main branch. Publication stopped.")
+        if main_refs[0]!=head:
+            ancestor=subprocess.run(["git","merge-base","--is-ancestor",main_refs[0],head],cwd=ROOT)
+            if ancestor.returncode!=0:
+                raise SystemExit("Existing remote history differs. Publication stopped without overwriting it.")
     git("push","-u","origin","main")
     if args.prepare:
         print("Source pushed to",repo["html_url"],"commit",head)
