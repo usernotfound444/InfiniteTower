@@ -1,0 +1,13 @@
+.godot/
+build/
+dist/
+*.log
+*.tmp
+*.bak
+*.zip
+*.exe
+*.pck
+__pycache__/
+.vscode/
+.idea/
+.DS_Store
